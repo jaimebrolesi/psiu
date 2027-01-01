@@ -21,9 +21,13 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # it, the compiler would require the macOS of the SDK it builds with).
 echo "Compiling for Apple silicon and Intel..."
 for arch in arm64 x86_64; do
-  swift build -c release --product Psiu --triple "$arch-apple-macosx14.0" --quiet
+  options=(-c release --product Psiu --triple "$arch-apple-macosx14.0")
+  swift build "${options[@]}" --quiet
+  # Swift says where it put the binary: the folder changed in Swift 6.4, where both architectures share it.
+  cp "$(swift build "${options[@]}" --show-bin-path)/Psiu" "build/Psiu-$arch"
 done
-lipo -create .build/arm64-apple-macosx/release/Psiu .build/x86_64-apple-macosx/release/Psiu -output "$app/Contents/MacOS/Psiu"
+lipo -create build/Psiu-arm64 build/Psiu-x86_64 -output "$app/Contents/MacOS/Psiu"
+rm build/Psiu-arm64 build/Psiu-x86_64
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
