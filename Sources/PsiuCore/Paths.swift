@@ -22,12 +22,17 @@ public struct PsiuPaths: Sendable, Equatable {
     public var hooksLock: URL { base.appendingPathComponent("hooks.lock") }
     /// While this file exists, the panel stays open (record-demo.sh uses it).
     public var demoPanel: URL { base.appendingPathComponent("demo-panel") }
+    /// The newest Claude Code version the status line has reported.
+    public var claudeVersion: URL { base.appendingPathComponent("claude-version.txt") }
     public var settings: URL { home.appendingPathComponent(".claude/settings.json") }
     public var farol: URL { home.appendingPathComponent(".farol") }
     public var farolAgent: URL { home.appendingPathComponent("Library/LaunchAgents/com.farol.app.plist") }
 
     public func session(_ id: String) -> URL { sessions.appendingPathComponent("\(id).json") }
     public func metrics(_ id: String) -> URL { sessions.appendingPathComponent("\(id).metrics.json") }
+
+    /// What Claude Code notes about one of its processes (see ClaudeProcessNote).
+    public func claudeProcess(_ pid: Int32) -> URL { home.appendingPathComponent(".claude/sessions/\(pid).json") }
 
     public func ensureDirectories() {
         try? FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)

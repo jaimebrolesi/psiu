@@ -7,6 +7,8 @@ public final class SessionRepository {
     private let isRunning: (ClaudeProcess) -> Bool
     private var cache: [String: (date: Date, value: Any)] = [:]
     private var filesSeen = Set<String>()
+    private var notes: [String: ClaudeProcessNote] = [:]                     // by session: see `note`
+    private var apps: [String: (bundle: String?, termprog: String?)] = [:]   // by background session: the app it was left in
 
     public init(paths: PsiuPaths, isRunning: @escaping (ClaudeProcess) -> Bool = { $0.isRunning }) {
         self.paths = paths
@@ -31,6 +33,7 @@ public final class SessionRepository {
     /// more than 12 h (older versions didn't record the process), are deleted.
     public func sessions(now: Double) -> [Session] {
         var list: [Session] = []
+        var records: [(session: Session, record: SessionRecord, note: ClaudeProcessNote?)] = []
         let files = (try? FileManager.default.contentsOfDirectory(at: paths.sessions, includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" && !url.lastPathComponent.hasSuffix(".metrics.json") {
             guard let r = cached(SessionRecord.self, url) else { continue }
@@ -67,10 +70,44 @@ public final class SessionRepository {
                 s.model = m.model
                 if r.project == nil, let p = m.project { s.project = p }
             }
+            records.append((s, r, r.pid.flatMap { note(of: id, pid: $0) }))
+        }
+        // A conversation moved to the background goes on in another session, and the one it left gets no event
+        // anymore: only the new one shows, with the terminal it was in.
+        let jobs = Set(records.compactMap(\.note?.job))
+        notes = notes.filter { id, _ in records.contains { $0.session.id == id } }
+        apps = apps.filter { job, _ in jobs.contains(job) }
+        var left: [String: (session: Session, record: SessionRecord)] = [:]
+        for (s, r, note) in records { if let job = note?.parkedJob { left[job] = (s, r) } }
+        for (session, record, note) in records {
+            var s = session
+            // Until the new one's first event, a moment later, the old one still stands for it.
+            if let job = note?.parkedJob, jobs.contains(job) || now - s.updated > 10 { continue }
+            s.background = note?.job != nil
+            if let job = note?.job, left[job] == nil, s.bundle == nil, let app = apps[job] {   // that terminal closed
+                (s.bundle, s.termprog) = app
+            }
+            if let job = note?.job, let old = left[job] {
+                s.bundle = old.session.bundle
+                s.termprog = old.session.termprog
+                s.windowTTY = old.session.tty
+                apps[job] = (s.bundle, s.termprog)
+                if record.forked == true, old.record.state == "running" {   // moved in the middle of a turn
+                    s.state = .running
+                    s.since = old.session.since
+                    s.summary = old.session.summary
+                }
+            }
             list.append(s)
         }
         list.sort { $0.since > $1.since }
         return list
+    }
+
+    /// Claude Code deletes its note a moment before it exits: until then, the last one still holds.
+    private func note(of id: String, pid: Int32) -> ClaudeProcessNote? {
+        if let note = cached(ClaudeProcessNote.self, paths.claudeProcess(pid)) { notes[id] = note }
+        return notes[id]
     }
 
     private func modificationDate(_ path: String) -> Double? {

@@ -23,12 +23,14 @@ public struct SessionRecord: Codable, Equatable, Sendable {
     public var transcript: String?
     /// A shell or subagent may be running in the background; when it ends, Claude Code writes the transcript.
     public var backgroundWork: Bool?
+    /// Just split from another session (← or /fork), with no event of its own yet.
+    public var forked: Bool?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case state, since, updated, project, bg, tty, bundle, termprog, pid, pidStart, waiting, transcript
-        case backgroundWork = "bgWork"
+        case backgroundWork = "bgWork", forked = "fork"
         case summary = "resumo", compactions = "compactacoes"
     }
 
@@ -49,6 +51,7 @@ public struct SessionRecord: Codable, Equatable, Sendable {
         waiting = c.lenient([String].self, .waiting)
         transcript = c.lenient(String.self, .transcript)
         backgroundWork = c.lenient(Bool.self, .backgroundWork)
+        forked = c.lenient(Bool.self, .forked)
     }
 }
 
@@ -156,6 +159,10 @@ public struct Session: Identifiable, Equatable, Sendable {
     public var bundle: String?
     public var termprog: String?
     public var compactions = 0
+    /// Run by Claude Code's supervisor, outside any terminal (see ClaudeProcessNote).
+    public var background = false
+    /// The terminal showing a background session, which has a tty of its own that no window shows.
+    public var windowTTY: String?
 
     public init(id: String, project: String, state: SessionState, since: Double, updated: Double,
                 ctx: Double? = nil, model: String? = nil, bg: String? = nil, summary: String? = nil,

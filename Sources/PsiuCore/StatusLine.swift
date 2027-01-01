@@ -13,6 +13,8 @@ public func statusLine(input raw: Data, paths: PsiuPaths, now: Double, previousT
     paths.ensureDirectories()
     let input = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] ?? [:]
 
+    if let version = input["version"] as? String { noteClaudeVersion(version, paths: paths) }
+
     let cw = input["context_window"] as? [String: Any]
     let ctx = num(cw?["used_percentage"])
     var parts: [String] = []

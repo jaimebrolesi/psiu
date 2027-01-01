@@ -29,6 +29,12 @@ events="SessionStart UserPromptSubmit PreToolUse PostToolUse PostToolUseFailure 
 for e in $events; do
   check "hook $e present once" json "$S" "sum('Psiu.app/Contents/MacOS/Psiu' in h['command'] for g in d['hooks'].get('$e', []) for h in g['hooks']) == 1"
 done
+count() { json "$S" "sum('Psiu.app/Contents/MacOS/Psiu' in h['command'] for g in d['hooks'].get('$1', []) for h in g['hooks']) == $2"; }
+check "no Interrupt hook for an unknown Claude Code version" count Interrupt 0
+echo '{"session_id":"version","version":"2.1.335"}' | psiu statusline >/dev/null
+psiu install >/dev/null
+check "Interrupt hook once the version has it" count Interrupt 1
+check "StopFailure hook once the version has it" count StopFailure 1
 check "other tool's hook kept" json "$S" "any(h['command'] == '/usr/bin/true other-tool' for g in d['hooks']['Stop'] for h in g['hooks'])"
 check "status line points to Psiu" json "$S" "d['statusLine']['command'].endswith('Psiu\" statusline')"
 check "other settings kept" json "$S" "d['theme'] == 'dark'"
@@ -44,6 +50,12 @@ echo '{"session_id":"test","hook_event_name":"PreCompact","trigger":"auto"}' | p
 check "compaction counted" json "$F" "d['compactacoes'] == 1"
 echo '{"session_id":"test","hook_event_name":"SessionStart","source":"clear"}' | psiu hook
 check "/clear resets compactions" json "$F" "d['compactacoes'] == 0"
+
+echo '{"session_id":"test","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | psiu hook
+echo '{"session_id":"test","hook_event_name":"Interrupt","source":"user","reason":"stop"}' | psiu hook
+check "Esc ends the turn" json "$F" "d['state'] == 'idle'"
+echo '{"session_id":"spare","hook_event_name":"SessionStart","source":"startup"}' | CLAUDE_JOB_DIR=/tmp/job psiu hook
+check "empty background session ignored" test ! -e "$T/.psiu/sessions/spare.json"
 
 echo "Status line"
 out=$(echo '{"session_id":"test","context_window":{"used_percentage":42},"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":9999999999}}}' | psiu statusline)
@@ -90,6 +102,9 @@ if [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ]; t
   F=/Library/Developer/CommandLineTools/Library/Developer
   extra=(-Xswiftc -F -Xswiftc "$F/Frameworks" -Xlinker -F -Xlinker "$F/Frameworks"
          -Xlinker -rpath -Xlinker "$F/Frameworks" -Xlinker -rpath -Xlinker "$F/usr/lib")
+  # Since the Command Line Tools for macOS 27, its macros aren't found by themselves either.
+  plugins=/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+  if [ -d "$plugins" ]; then extra+=(-Xswiftc -plugin-path -Xswiftc "$plugins"); fi
 fi
 if swift test ${extra[@]+"${extra[@]}"} > "$T/swift-test.log" 2>&1; then
   pass "swift test: $(grep -Eo '[0-9]+ tests in [0-9]+ suites' "$T/swift-test.log" | tail -1)"

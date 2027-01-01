@@ -109,11 +109,12 @@ bash build-dmg.sh         # gera o build/Psiu.app e o Psiu.dmg nesta pasta
 
 ## Como funciona
 
-O Psiu usa só os pontos de extensão oficiais do Claude Code:
+O Psiu se apoia nos pontos de extensão oficiais do Claude Code e em mais uma pequena nota dele:
 
-- Os **hooks** avisam quando uma sessão começa, recebe um pedido, usa uma ferramenta, pede permissão, é compactada, termina ou fecha. O Psiu grava o estado de cada sessão em `~/.psiu/sessions`.
+- Os **hooks** avisam quando uma sessão começa, recebe um pedido, usa uma ferramenta, pede permissão, é compactada, é interrompida, termina ou fecha. O Psiu grava o estado de cada sessão em `~/.psiu/sessions`.
 - A **status line** entrega o uso de contexto de cada sessão e os limites do seu plano.
 - O app lê esses arquivos duas vezes por segundo e desenha o robô.
+- Quando você manda uma conversa para o segundo plano (`←` ou `/background`), o Claude Code a continua em outra sessão, fora do seu terminal. Para mostrá-la uma vez só e saber qual terminal trazer para a frente, o Psiu lê a pequena nota que o Claude Code guarda sobre cada processo dele em `~/.claude/sessions`. Não é um arquivo documentado: se ele mudar, as duas sessões aparecem.
 
 A sua status line anterior continua funcionando: o Psiu a executa e mostra o que ela mostrava.
 
@@ -127,6 +128,7 @@ Clique direito no robô → **Desinstalar o Psiu…**. Ele remove os hooks e a s
 
 - Só o **Claude Code**. Os apps do Claude e o claude.ai não expõem o estado das conversas.
 - Os números do plano se atualizam sempre que uma sessão do Claude Code recebe uma resposta. O Claude Code não expõe limites por modelo.
+- Uma sessão em segundo plano que nenhum terminal está mostrando não tem janela própria: clicar nela traz para a frente o terminal onde o Claude Code está aberto. Se não houver nenhum, nada se abre.
 - Se você parar uma tarefa em segundo plano enquanto o Claude está ocioso, nenhum evento é disparado, e o robô fica em "segundo plano" até o próximo evento da sessão.
 
 ## Licença

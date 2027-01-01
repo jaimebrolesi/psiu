@@ -109,11 +109,12 @@ It is a Swift package with no dependencies: `Sources/PsiuCore` has the logic (ho
 
 ## How it works
 
-Psiu only uses official Claude Code extension points:
+Psiu builds on the official Claude Code extension points, plus one small note of its own:
 
-- **Hooks** tell it when a session starts, receives a prompt, uses a tool, asks for permission, is compacted, finishes or ends. Psiu writes each session's state to `~/.psiu/sessions`.
+- **Hooks** tell it when a session starts, receives a prompt, uses a tool, asks for permission, is compacted, is interrupted, finishes or ends. Psiu writes each session's state to `~/.psiu/sessions`.
 - The **status line** gives it each session's context usage and your plan limits.
 - The app reads those files twice a second and draws the robot.
+- When you move a conversation to the background (`←` or `/background`), Claude Code continues it in a new session, outside your terminal. To show it once, and to know which terminal to bring forward, Psiu reads the small note Claude Code keeps about each of its processes in `~/.claude/sessions`. It isn't a documented file: if it changes, both sessions show.
 
 Your previous status line keeps working: Psiu runs it and shows its output.
 
@@ -127,6 +128,7 @@ Right-click the robot → **Uninstall Psiu…**. It removes its hooks and status
 
 - Only **Claude Code**. The Claude apps and claude.ai do not expose session state.
 - The plan numbers update whenever a Claude Code session gets a response. Claude Code does not expose per-model limits.
+- A background session that no terminal is showing has no window of its own: clicking it brings forward the terminal where Claude Code is open. If there is none, nothing opens.
 - If you stop a background task while Claude is idle, no event fires, and the robot stays in "background" until the session's next event.
 
 ## License

@@ -61,12 +61,17 @@ public enum HookOutcome: Equatable, Sendable {
 
 /// What a Claude Code hook event does to the session's record. No files and no clock, so it can be tested.
 public func applyHookEvent(_ input: [String: Any], to existing: SessionRecord?, now: Double,
-                           terminal: () -> TerminalInfo, process: ClaudeProcess? = nil) -> HookOutcome {
+                           terminal: () -> TerminalInfo, process: ClaudeProcess? = nil,
+                           background: Bool = false) -> HookOutcome {
     guard let rawID = input["session_id"] as? String else { return .ignore }
     let sid = safeID(rawID)
     guard !sid.isEmpty else { return .ignore }
     let event = input["hook_event_name"] as? String ?? ""
     if event == "SessionEnd" { return .remove(id: sid) }
+    let source = input["source"] as? String
+    // The agents view keeps empty background sessions ready, and they start like any other: a background session
+    // only counts once it has something to do. One that goes on with a conversation starts as a fork or a resume.
+    if background, existing == nil, event == "Notification" || event == "SessionStart" && source == "startup" { return .ignore }
 
     var rec = existing ?? SessionRecord()
     if rec.project == nil, let cwd = input["cwd"] as? String, !cwd.isEmpty {
@@ -97,16 +102,18 @@ public func applyHookEvent(_ input: [String: Any], to existing: SessionRecord?, 
     }
 
     var newState: String?
+    rec.forked = nil
     switch event {
     case "SessionStart":
         // A compaction (even one Claude Code does on its own while idle) goes on with the same session: its
         // state, dialogs and background tasks stay as they were.
-        if input["source"] as? String == "compact", rec.state != nil { break }
+        if source == "compact", rec.state != nil { break }
         newState = "idle"
         waiting = []
         rec.backgroundWork = nil
         // /clear starts the session over; the SessionStart after a compaction is not counted again.
-        if input["source"] as? String == "clear" { rec.compactions = 0 }
+        if source == "clear" { rec.compactions = 0 }
+        if source == "fork" { rec.forked = true }
     case "PreCompact":
         rec.compactions = (rec.compactions ?? 0) + 1
     case "UserPromptSubmit":
@@ -122,7 +129,10 @@ public func applyHookEvent(_ input: [String: Any], to existing: SessionRecord?, 
     case "PreToolUse", "PostToolUse", "PostToolUseFailure":
         // The waiting agent moving on means its permission was answered.
         waiting.removeAll { $0 == agent }
-        if waiting.isEmpty { newState = "running" }
+        if !agent.isEmpty, ["idle", "background", "done"].contains(previousState ?? "") {
+            // The main agent's turn is over: a subagent at work is background work, as Stop said.
+            if previousState == "idle" { newState = "background" }
+        } else if waiting.isEmpty { newState = "running" }
     case "SubagentStop":
         // A subagent whose permission you denied just ends.
         if waiting.contains(agent) {
@@ -141,14 +151,23 @@ public func applyHookEvent(_ input: [String: Any], to existing: SessionRecord?, 
     case "Notification":
         let kind = input["notification_type"] as? String ?? ""
         let msg = (input["message"] as? String ?? "").lowercased()
-        if kind == "permission_prompt" || kind == "elicitation_dialog" || msg.contains("permission") {
+        // Other kinds may mention a permission too, such as one a background session asks for.
+        if ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog"].contains(kind)
+            || kind.isEmpty && msg.contains("permission") {
             newState = "awaiting"
             // It doesn't say which agent asks; PermissionRequest usually came first and did.
             if waiting.isEmpty { waiting = [agent] }
             if previousState != "awaiting", let m = input["message"] as? String { rec.summary = condense(m, 140) }
         } else if kind == "idle_prompt", rec.state == "running" {
-            // You interrupted with Esc: Stop doesn't fire, so idle fixes the stuck blue.
+            // You interrupted with Esc: before Claude Code 2.1.335 no event said so, so idle fixes the stuck blue.
             newState = "idle"
+        }
+    case "Interrupt", "StopFailure":
+        // The turn ended without Stop: you pressed Esc (also on a permission or a question), or the API failed.
+        waiting.removeAll { $0 == "" }
+        if waiting.isEmpty {
+            newState = "idle"
+            if event == "StopFailure", let m = input["last_assistant_message"] as? String, !m.isEmpty { rec.summary = lastSnippet(m) }
         }
     case "Stop":
         // The main agent stopped; a subagent may still be waiting for you, and its request stays on screen.
@@ -191,14 +210,15 @@ public func applyHookEvent(_ input: [String: Any], to existing: SessionRecord?, 
 public func runHook(paths: PsiuPaths = .current) {
     let data = FileHandle.standardInput.readDataToEndOfFile()
     handleHookEvent(data, paths: paths, now: Date().timeIntervalSince1970, terminal: TerminalInfo.current,
-                    process: ClaudeProcess.current())
+                    process: ClaudeProcess.current(),
+                    background: ProcessInfo.processInfo.environment["CLAUDE_JOB_DIR"]?.isEmpty == false)
     // Nothing on stdout: on UserPromptSubmit, anything printed here would go into Claude's context.
 }
 
 /// Applies one event to its session's file. Claude Code runs the hooks of parallel tool calls at the same time,
 /// so reading and writing happen under a lock: otherwise one hook could overwrite what another just wrote.
 public func handleHookEvent(_ data: Data, paths: PsiuPaths, now: Double, terminal: () -> TerminalInfo,
-                            process: ClaudeProcess? = nil) {
+                            process: ClaudeProcess? = nil, background: Bool = false) {
     paths.ensureDirectories()
     guard let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
     let lock = open(paths.hooksLock.path, O_CREAT | O_RDWR, 0o644)
@@ -206,7 +226,7 @@ public func handleHookEvent(_ data: Data, paths: PsiuPaths, now: Double, termina
     defer { if lock >= 0 { close(lock) } }   // closing releases the lock
     let id = (input["session_id"] as? String).map(safeID) ?? ""
     let existing = id.isEmpty ? nil : readFile(SessionRecord.self, at: paths.session(id))
-    switch applyHookEvent(input, to: existing, now: now, terminal: terminal, process: process) {
+    switch applyHookEvent(input, to: existing, now: now, terminal: terminal, process: process, background: background) {
     case .ignore:
         break
     case .remove(let id):

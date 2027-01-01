@@ -56,6 +56,30 @@ public let hookEvents: [(String, String?)] = [
     ("Notification", "*"), ("Stop", nil), ("SubagentStop", nil), ("SessionEnd", nil), ("PreCompact", "*"),
 ]
 
+/// Events that came later, with the Claude Code version that added them: an older one warns about events it doesn't
+/// know every time it starts, so they only go in once the status line has reported a version that has them.
+public let newerHookEvents: [(String, String?, since: String)] = [("StopFailure", nil, "2.1.78"), ("Interrupt", nil, "2.1.335")]
+
+/// The events to install for the Claude Code on this Mac.
+public func hookEventsToInstall(paths: PsiuPaths = .current) -> [(String, String?)] {
+    let version = claudeVersion(paths: paths)
+    return hookEvents + newerHookEvents.filter { event in version.map { isVersion($0, atLeast: event.since) } ?? false }.map { ($0.0, $0.1) }
+}
+
+/// The newest Claude Code version seen so far, if any.
+public func claudeVersion(paths: PsiuPaths = .current) -> String? {
+    (try? String(contentsOf: paths.claudeVersion, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+func isVersion(_ version: String, atLeast other: String) -> Bool { version.compare(other, options: .numeric) != .orderedAscending }
+
+/// Keeps the newest version: a session left open since before an update still reports the old one.
+func noteClaudeVersion(_ version: String, paths: PsiuPaths) {
+    guard version.first?.isNumber == true else { return }
+    if let known = claudeVersion(paths: paths), isVersion(known, atLeast: version) { return }
+    try? version.write(to: paths.claudeVersion, atomically: true, encoding: .utf8)
+}
+
 /// `Psiu install`: adds Psiu's hooks and status line to Claude Code's settings.json, keeping the original as a backup.
 public func runInstall(paths: PsiuPaths = .current, executable: String = executablePath) throws {
     paths.ensureDirectories()
@@ -65,7 +89,8 @@ public func runInstall(paths: PsiuPaths = .current, executable: String = executa
 
     let hookCommand = "\"\(executable)\" hook"
     var hooks = settings["hooks"] as? [String: Any] ?? [:]
-    for (eventName, matcher) in hookEvents {
+    let events = hookEventsToInstall(paths: paths)
+    for (eventName, matcher) in events {
         var groups = removingPsiuHooks(hooks[eventName] as? [[String: Any]] ?? [])
         var g: [String: Any] = ["hooks": [["type": "command", "command": hookCommand]]]
         if let matcher { g["matcher"] = matcher }
@@ -84,7 +109,7 @@ public func runInstall(paths: PsiuPaths = .current, executable: String = executa
     settings["statusLine"] = sl
 
     writeJSON(settings, to: paths.settings, pretty: true)
-    print(tr("Hooks do Psiu: \(hookEvents.map { $0.0 }.joined(separator: ", ")).", "Psiu hooks: \(hookEvents.map { $0.0 }.joined(separator: ", "))."))
+    print(tr("Hooks do Psiu: \(events.map { $0.0 }.joined(separator: ", ")).", "Psiu hooks: \(events.map { $0.0 }.joined(separator: ", "))."))
     print(tr("Status line do Psiu instalada. Reinicie as sessões do Claude Code abertas.", "Psiu status line installed. Restart any open Claude Code sessions."))
 }
 
@@ -95,7 +120,7 @@ public func runUninstall(paths: PsiuPaths = .current) throws {
     backup(rawData, paths)
 
     if var hooks = settings["hooks"] as? [String: Any] {
-        for (eventName, _) in hookEvents {
+        for eventName in hookEvents.map(\.0) + newerHookEvents.map(\.0) {
             let groups = removingPsiuHooks(hooks[eventName] as? [[String: Any]] ?? [])
             hooks[eventName] = groups.isEmpty ? nil : groups
         }
@@ -130,7 +155,7 @@ public func isPsiuConnected(paths: PsiuPaths = .current, executable: String = ex
 /// Does settings.json lack any of Psiu's hook events for this executable (an install from an older version)?
 public func isMissingHooks(paths: PsiuPaths = .current, executable: String = executablePath) -> Bool {
     let hooks = readJSON(paths.settings)?["hooks"] as? [String: Any] ?? [:]
-    return hookEvents.contains { event, _ in
+    return hookEventsToInstall(paths: paths).contains { event, _ in
         let groups = hooks[event] as? [[String: Any]] ?? []
         return !groups.contains { group in
             (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String ?? "").contains(executable) }

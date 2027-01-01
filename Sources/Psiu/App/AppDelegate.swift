@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.store.reload()
                 self.refitOpenPanels()
                 self.checkDemo()
+                self.checkNewerHooks()
             }
         }
         Task { [weak self] in self?.checkInstallation() }
@@ -103,6 +104,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.informativeText = text
         for b in buttons { a.addButton(withTitle: b) }
         return a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    }
+
+    private var hookCount: Int?
+
+    /// Claude Code was updated and has events it didn't have before: add them quietly.
+    func checkNewerHooks() {
+        let count = hookEventsToInstall(paths: paths).count
+        defer { hookCount = count }
+        guard let before = hookCount, count > before, isPsiuConnected(), isMissingHooks() else { return }
+        _ = installOrAlert()
     }
 
     func checkInstallation() {
@@ -330,9 +341,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func openTerminal(_ s: Session) {
         closeAll()
-        let bundle = s.bundle ?? ""
+        var bundle = s.bundle ?? ""
         let prog = s.termprog ?? ""
-        if let tty = s.tty, !tty.isEmpty {
+        var window = s.windowTTY ?? s.tty
+        if bundle.isEmpty && prog.isEmpty || s.background && s.windowTTY == nil,
+           let terminal = terminalForBackground(), terminal.showsBackground || bundle.isEmpty {
+            bundle = terminal.bundle
+            window = terminal.tty
+        }
+        if let tty = window, !tty.isEmpty {
             if bundle == "com.apple.Terminal" || prog == "Apple_Terminal" {
                 if runAppleScript(scriptTerminal(tty)) { return }
             }
@@ -344,6 +361,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !bundle.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    /// A background session belongs to no terminal: the best one is where Claude Code is open.
+    func terminalForBackground() -> ClaudeTerminal? {
+        let open = ClaudeTerminal.open(paths: paths) { pid in
+            NSRunningApplication(processIdentifier: pid).flatMap { $0.activationPolicy == .regular ? $0.bundleIdentifier : nil }
+        }
+        // Inside tmux, for instance, no app is above Claude Code, but its hooks told which one it is.
+        return ClaudeTerminal.best(open) ?? ClaudeTerminal.best(store.sessions.compactMap { s in
+            guard let bundle = s.bundle, !bundle.isEmpty, let tty = s.windowTTY ?? s.tty else { return nil }
+            return ClaudeTerminal(bundle: bundle, tty: tty, showsBackground: s.windowTTY != nil, lastInput: TerminalVisits.lastInput(tty) ?? 0)
+        })
     }
 
     func runAppleScript(_ script: String) -> Bool {
